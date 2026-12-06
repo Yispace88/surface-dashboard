@@ -8,7 +8,7 @@ on:
   workflow_dispatch:            # nút "Run workflow" để chạy tay
 
 permissions:
-  contents: read
+  contents: write               # chỉ để đẩy nhánh "ticks"
   pages: write
   id-token: write
   actions: write                # để tự giữ lịch chạy không bị GitHub tắt sau 60 ngày
@@ -56,10 +56,24 @@ jobs:
 
       # Không dùng deploy-pages: nó lấy mã commit làm mã phiên bản, nên các lần chạy theo lịch
       # (cùng commit) bị Pages bỏ qua và ảnh đứng yên. Ở đây mỗi lần chạy một mã riêng.
+      # Pages chỉ nhận mã phiên bản là một commit có thật -> mỗi lần chạy tạo 1 commit trên nhánh
+      # "ticks" (chỉ chứa giờ chạy, đẩy đè nên không phình lịch sử).
+      - id: tick
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q --orphan ticks
+          git rm -rq --cached . && git clean -fdq -e site
+          date -u +%Y-%m-%dT%H:%M:%SZ > tick.txt
+          git add tick.txt && git commit -qm "tick ${{ github.run_id }}"
+          git push -qf origin ticks
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - id: deploy
         uses: actions/github-script@v7
         env:
           ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
+          TICK_SHA: ${{ steps.tick.outputs.sha }}
         with:
           script: |
             const oidc = await core.getIDToken();
@@ -67,8 +81,7 @@ jobs:
             const r = await github.request('POST /repos/{owner}/{repo}/pages/deployments', {
               owner, repo,
               artifact_id: Number(process.env.ARTIFACT_ID),
-              pages_build_version: require('crypto').createHash('sha1')
-                .update(`${context.sha}-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`).digest('hex'),
+              pages_build_version: process.env.TICK_SHA,
               oidc_token: oidc,
             });
             const id = r.data.id;
