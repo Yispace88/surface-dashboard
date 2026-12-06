@@ -67,7 +67,8 @@ jobs:
             const r = await github.request('POST /repos/{owner}/{repo}/pages/deployments', {
               owner, repo,
               artifact_id: Number(process.env.ARTIFACT_ID),
-              pages_build_version: `${context.sha}-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`,
+              pages_build_version: require('crypto').createHash('sha1')
+                .update(`${context.sha}-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`).digest('hex'),
               oidc_token: oidc,
             });
             const id = r.data.id;
