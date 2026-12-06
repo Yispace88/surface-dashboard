@@ -55,6 +55,9 @@ jobs:
 
       - id: deploy
         uses: actions/deploy-pages@v4
+        env:
+          # Pages bỏ qua bản xuất trùng mã commit -> thêm số lần chạy cho mỗi lần một mã riêng
+          GITHUB_SHA: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Giu lich chay luon bat
         if: always()
