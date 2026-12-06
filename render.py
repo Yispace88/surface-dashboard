@@ -207,7 +207,12 @@ def render(data, now):
     y2 = 1190
     d.line([M, y2 - 20, W - M, y2 - 20], fill=BLACK, width=4)
     draw_calendar(d, data, now, M, y2, M + cw, H - 50)
-    draw_tasks(d, data, now, M + cw + gap, y2, W - M, H - 50)
+    if data.get("reels") or data.get("shopee"):
+        # Ô AFF 7 NGÀY nằm dưới cột việc cần làm
+        draw_tasks(d, data, now, M + cw + gap, y2, W - M, H - 40 - AFF_H - 20)
+        draw_aff(d, data, now, M + cw + gap, H - 40 - AFF_H, W - M, H - 40)
+    else:
+        draw_tasks(d, data, now, M + cw + gap, y2, W - M, H - 50)
     d.line([M + cw + gap // 2, y2 + 10, M + cw + gap // 2, H - 60], fill=LIGHT, width=4)
     return img
 
@@ -390,6 +395,78 @@ def draw_tasks(d, data, now, x0, y0, x1, y1):
         y += LINE
     if len(shown) < len(tasks):
         d.text((x0, y), f"+ {len(tasks) - len(shown)} việc nữa", font=fn, fill=MID, anchor="ls")
+
+
+AFF_H = 250
+
+
+def so(v):
+    """1234 -> 1,2k (lượt xem)"""
+    v = int(v or 0)
+    if v >= 1e6:
+        return f"{v / 1e6:.1f}".rstrip("0").rstrip(".").replace(".", ",") + "tr"
+    if v >= 1e3:
+        return f"{v / 1e3:.1f}".rstrip("0").rstrip(".").replace(".", ",") + "k"
+    return str(v)
+
+
+def draw_aff(d, data, now, x0, y0, x1, y1):
+    """Ô AFF 7 NGÀY: hoa hồng + đơn Shopee, Reels Facebook, Reel/Sub_id ra đơn nhiều nhất."""
+    d.rounded_rectangle([x0, y0, x1, y1], radius=28, outline=BLACK, width=5)
+    d.text((x0 + 45, y0 + 68), "AFF 7 NGÀY", font=F("bold", 54), fill=BLACK, anchor="ls")
+    sh, rl = data.get("shopee"), data.get("reels")
+
+    # Góc phải tiêu đề: file Shopee cũ quá 8 ngày -> nhắc xuất file mới
+    if sh:
+        ft = parse_time(sh.get("file_time"))
+        if ft and now - ft > dt.timedelta(days=8):
+            msg = f"Xuất file Shopee mới (file {ft.astimezone(VN):%d/%m})"
+            f = F("semibold", 40)
+            tw = d.textlength(msg, font=f)
+            d.rounded_rectangle([x1 - 45 - tw - 30, y0 + 22, x1 - 30, y0 + 84], radius=12, fill=BLACK)
+            d.text((x1 - 45, y0 + 68), msg, font=f, fill=WHITE, anchor="rs")
+        elif ft:
+            d.text((x1 - 45, y0 + 66), f"Shopee {ft.astimezone(VN):%d/%m}", font=F("regular", 40), fill=MID, anchor="rs")
+    elif data.get("shopee_error"):
+        d.text((x1 - 45, y0 + 66), "Lỗi đọc file Shopee", font=F("regular", 40), fill=MID, anchor="rs")
+
+    # Số to: hoa hồng 7 ngày + số đơn
+    left_end = x0 + 40
+    if sh:
+        fb = F("bold", 110)
+        big = tien(sh.get("comm_7d"))
+        d.text((x0 + 40, y0 + 200), big, font=fb, fill=BLACK, anchor="ls")
+        tx = x0 + 40 + d.textlength(big, font=fb) + 20
+        sub = f"{sh.get('orders_7d', 0)} đơn"
+        d.text((tx, y0 + 200), sub, font=F("semibold", 56), fill=DARK, anchor="ls")
+        left_end = tx + d.textlength(sub, font=F("semibold", 56)) + 40
+
+    else:
+        d.text((x0 + 45, y0 + 180), "Chưa có file Shopee", font=F("regular", 50), fill=MID, anchor="ls")
+        left_end = x0 + 45 + d.textlength("Chưa có file Shopee", font=F("regular", 50)) + 40
+
+    # Bên phải: Reels + Reel ra đơn nhiều nhất (theo mã R01 ở Sub_id1 và caption)
+    lines = []
+    if rl:
+        lines.append((f"Reels: {rl.get('count_7d', 0)} clip · {so(rl.get('plays_7d'))} xem", F("semibold", 46), BLACK))
+    elif data.get("reels_error"):
+        lines.append(("Lỗi đọc Reels", F("regular", 44), MID))
+    best = None
+    subs = (sh or {}).get("by_sub") or {}
+    if subs:
+        code, v = max(subs.items(), key=lambda kv: (kv[1].get("comm", 0), kv[1].get("orders", 0)))
+        plays = next((r.get("plays") for r in (rl or {}).get("reels") or [] if r.get("code") == code), None)
+        best = f"Tốt nhất {code}: {v.get('orders', 0)} đơn · {tien(v.get('comm'))}" + (f" · {so(plays)} xem" if plays is not None else "")
+    elif sh and sh.get("by_channel"):
+        best = " · ".join(f"{k} {n}" for k, n in sorted(sh["by_channel"].items(), key=lambda kv: -kv[1]))
+        best = "Đơn từ: " + best
+    elif rl and rl.get("top"):
+        best = f"Xem nhiều: {so(rl['top'].get('plays'))} · {rl['top'].get('title', '')}"
+    if best:
+        lines.append((best, F("regular", 40), DARK))
+    ys = [y0 + 140, y0 + 205] if len(lines) == 2 else [y0 + 170]
+    for (txt, f, c), yy in zip(lines, ys):
+        d.text((x1 - 45, yy), fit(d, txt, f, x1 - 45 - left_end), font=f, fill=c, anchor="rs")
 
 
 def main():
