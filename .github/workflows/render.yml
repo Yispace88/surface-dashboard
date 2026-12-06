@@ -1,0 +1,63 @@
+name: Ve dashboard
+
+on:
+  schedule:
+    # GitHub tính giờ UTC. Giờ Việt Nam = UTC + 7.
+    - cron: '*/15 1-16 * * *'   # 08:00 -> 23:45 giờ VN: 15 phút/lần
+    - cron: '0 17,21 * * *'     # 00:00 và 04:00 giờ VN (ban đêm 4 tiếng/lần)
+  workflow_dispatch:            # nút "Run workflow" để chạy tay
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write                # để tự giữ lịch chạy không bị GitHub tắt sau 60 ngày
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cai Pillow
+        run: pip install --quiet pillow
+
+      - name: Ve anh
+        env:
+          APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
+          APPS_SCRIPT_TOKEN: ${{ secrets.APPS_SCRIPT_TOKEN }}
+          SECRET_PATH: ${{ secrets.SECRET_PATH }}
+        run: |
+          test -n "$SECRET_PATH" || { echo "Thieu SECRET_PATH"; exit 1; }
+          mkdir -p "site/$SECRET_PATH"
+          python render.py --out "site/$SECRET_PATH/dashboard.png"
+          date -u +%Y-%m-%dT%H:%M:%SZ > "site/$SECRET_PATH/updated.txt"
+          echo '<!doctype html><meta charset="utf-8"><title>.</title>' > site/index.html
+          touch site/.nojekyll
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+          retention-days: 1
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+      - name: Giu lich chay luon bat
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/render.yml/enable" || true
